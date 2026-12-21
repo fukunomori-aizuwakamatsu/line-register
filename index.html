@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>ふくのもり整骨院 LINE登録</title>
+  <script charset="utf-8" src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
+  <style>
+    body { font-family: sans-serif; background: #f0f5f2; margin: 0; color: #333; }
+    header { background: #17664c; color: #fff; padding: 22px 10px; text-align: center; }
+    h1 { font-size: 22px; margin: 0 0 4px; }
+    main { max-width: 480px; margin: 20px auto; padding: 20px; background: #fff; border-radius: 15px; }
+    h2 { font-size: 19px; margin-top: 0; }
+    label { display: block; margin-top: 20px; font-weight: bold; }
+    input[type="text"] { width: 100%; padding: 14px; margin-top: 8px; box-sizing: border-box;
+      font-size: 18px; border: 1px solid #ccc; border-radius: 8px; }
+    .consent { font-weight: normal; display: flex; gap: 10px; align-items: flex-start; line-height: 1.6; }
+    .consent input { width: 22px; height: 22px; margin-top: 2px; flex: none; }
+    button { width: 100%; padding: 16px; margin-top: 25px; background: #17664c; color: #fff;
+      border: none; border-radius: 8px; font-size: 18px; }
+    button:disabled { background: #aaa; }
+    #status { margin-top: 10px; font-size: 14px; color: #666; }
+    #result { margin-top: 20px; font-size: 16px; line-height: 1.7; white-space: pre-line; }
+    .ok { color: #17664c; font-weight: bold; }
+    .ng { color: #b3261e; }
+  </style>
+</head>
+<body>
+<header>
+  <h1>ふくのもり整骨院</h1>
+  会津若松店 LINE登録
+</header>
+
+<main>
+  <h2>LINEリマインド登録</h2>
+  <p>ご予約の前日に、LINEでご予約日時と担当者をお知らせします。</p>
+
+  <div id="status">LINEの確認をしています...</div>
+
+  <label for="patientId">患者番号</label>
+  <input type="text" id="patientId" autocomplete="off" placeholder="例：12345">
+
+  <label for="verifyCode">受付でお伝えした確認コード（6桁）</label>
+  <input type="text" id="verifyCode" inputmode="numeric" maxlength="6" autocomplete="one-time-code" placeholder="例：123456">
+
+  <label class="consent">
+    <input type="checkbox" id="consent">
+    <span>ご予約のお知らせをLINEで受け取ることに同意します。</span>
+  </label>
+
+  <button id="registerButton" disabled>LINE登録する</button>
+
+  <div id="result"></div>
+</main>
+
+<script>
+  // Apps Script の受付窓口（WEBアプリURL）
+  const API_URL = 'https://script.google.com/macros/s/AKfycbxyQZCNc24340CUtW3ZQplVLvyAZ9_zs50AL1ii0TqQEUrYaDC2cMPxhPB5v5asSKs/exec';
+  const LIFF_ID = '2013244586-RfmMcSGb';
+
+  const statusEl = document.getElementById('status');
+  const resultEl = document.getElementById('result');
+  const button = document.getElementById('registerButton');
+
+  function show(text, cls) {
+    resultEl.className = cls || '';
+    resultEl.textContent = text;
+  }
+
+  async function init() {
+    try {
+      await liff.init({ liffId: LIFF_ID });
+      if (!liff.isLoggedIn()) {
+        if (liff.isInClient()) {
+          liff.login();
+          return;
+        }
+        statusEl.textContent = 'LINEアプリから開いてください。';
+        return;
+      }
+      if (!liff.getIDToken()) {
+        statusEl.textContent = 'LINEの情報を取得できませんでした。もう一度開き直してください。';
+        return;
+      }
+      statusEl.textContent = 'LINEの確認ができました。';
+      button.disabled = false;
+    } catch (e) {
+      statusEl.textContent = 'LINEとの接続に失敗しました。もう一度開き直してください。';
+    }
+  }
+
+  async function register() {
+    const patientId = document.getElementById('patientId').value.trim();
+    const code = document.getElementById('verifyCode').value.trim()
+      .replace(/[０-９]/g, s => String.fromCharCode(s.charCodeAt(0) - 0xFEE0));
+    const consent = document.getElementById('consent').checked;
+
+    if (!patientId) { show('患者番号を入力してください。', 'ng'); return; }
+    if (!/^\d{6}$/.test(code)) { show('確認コード（6桁の数字）を入力してください。', 'ng'); return; }
+    if (!consent) { show('同意のチェックを入れてください。', 'ng'); return; }
+
+    const idToken = liff.getIDToken();
+    if (!idToken) { show('LINEの情報を取得できませんでした。開き直してください。', 'ng'); return; }
+
+    button.disabled = true;
+    show('登録しています...', '');
+
+    try {
+      const res = await fetch(API_URL, {
+        method: 'POST',
+        body: JSON.stringify({
+          action: 'registerLine',
+          patientId: patientId.replace(/[Ａ-Ｚａ-ｚ０-９]/g, s => String.fromCharCode(s.charCodeAt(0) - 0xFEE0)),
+          code: code,
+          consent: true,
+          idToken: idToken
+        })
+      });
+      const data = await res.json();
+      if (data && data.ok === true) {
+        show('LINE登録が完了しました。\nご予約の前日にLINEでお知らせします。', 'ok');
+        return;
+      }
+      show('登録できませんでした。\n入力内容をご確認いただくか、受付にお声がけください。', 'ng');
+      button.disabled = false;
+    } catch (e) {
+      show('通信に失敗しました。電波の良い場所でもう一度お試しください。', 'ng');
+      button.disabled = false;
+    }
+  }
+
+  button.addEventListener('click', register);
+  init();
+</script>
+</body>
+</html>
