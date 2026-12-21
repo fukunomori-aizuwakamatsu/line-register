@@ -175,7 +175,7 @@
     }
     if (!me.ok) { $('loading').textContent = errText(me.error); return; }
     if (me.registered) {
-      $('hello').textContent = me.name + ' 様';
+      $('hello').textContent = String(me.name).replace(/\s*(様|さま)$/, '') + ' 様';
       $('myList').innerHTML = me.bookings.length ? me.bookings.map(b =>
         '<div class="card">' + fmtDate(b.date) + '　' + fmtTime(b.start) + '〜<br>担当：' + esc(b.staff) +
         (b.cancellable ? '<br><button class="c" onclick="cancelBooking(\'' + esc(b.id) + '\',\'' + fmtDate(b.date) + ' ' + fmtTime(b.start) + '\')">キャンセルする</button>'
