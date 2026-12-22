@@ -50,14 +50,16 @@
     <h2 id="hello"></h2>
     <div><b>ご予約</b></div>
     <div id="myList"></div>
-    <button class="btn" onclick="startBooking(false)">新しく予約する</button>
+    <div id="pausedNote" class="msg ng hide">ただいまLINEでのご予約・日時変更を休止しております。ご予約はお電話でお願いいたします。</div>
+    <button class="btn" id="newBookBtn" onclick="startBooking(false)">新しく予約する</button>
     <p class="note">日時の変更・キャンセルは前日までにこの画面からお願いします。当日の変更・キャンセルはお電話でご連絡ください。</p>
   </section>
 
   <!-- 未登録の方 -->
   <section id="welcome" class="hide">
     <h2>ご予約・LINE登録</h2>
-    <button class="btn" onclick="startBooking(true)">初めての方（ご予約）</button>
+    <div id="pausedNote2" class="msg ng hide">ただいまLINEでのご予約を休止しております。ご予約はお電話でお願いいたします。</div>
+    <button class="btn" id="firstBookBtn" onclick="startBooking(true)">初めての方（ご予約）</button>
     <button class="btn sub" onclick="show('register')">通院中の方（LINE登録）</button>
     <p class="note">通院中の方は、受付でお伝えする確認コードでLINE登録をすると、この画面からご予約いただけます。</p>
   </section>
@@ -131,7 +133,8 @@
     deadline: '前日を過ぎたため、この画面からはキャンセルできません。お電話でご連絡ください。',
     busy: '混み合っています。少し待ってからもう一度お試しください。',
     same: '変更前と同じ日時です。別の日時をお選びください。',
-    notfound: 'ご予約が見つかりませんでした。画面を開き直してください。'
+    notfound: 'ご予約が見つかりませんでした。画面を開き直してください。',
+    paused: 'ただいまLINEでのご予約・日時変更を休止しております。お電話でご連絡ください。'
   };
   const errText = e => ERR[e] || 'うまくいきませんでした。時間をおいてもう一度お試しください。';
 
@@ -177,12 +180,15 @@
       return;
     }
     if (!me.ok) { $('loading').textContent = errText(me.error); return; }
+    const paused = !!me.paused;
+    ['pausedNote', 'pausedNote2'].forEach(id => $(id).classList.toggle('hide', !paused));
+    ['newBookBtn', 'firstBookBtn'].forEach(id => $(id).classList.toggle('hide', paused));
     if (me.registered) {
       $('hello').textContent = String(me.name).replace(/\s*(様|さま)$/, '') + ' 様';
       $('myList').innerHTML = me.bookings.length ? me.bookings.map(b =>
         '<div class="card">' + fmtDate(b.date) + '　' + fmtTime(b.start) + '〜<br>担当：' + esc(b.staff) +
-        (b.changeable ? '<br><button class="m" onclick="startChange(' + me.bookings.indexOf(b) + ')">日時を変更する</button>' : '') +
-        (b.cancellable ? (b.changeable ? '' : '<br>') + '<button class="c" onclick="cancelBooking(\'' + esc(b.id) + '\',\'' + fmtDate(b.date) + ' ' + fmtTime(b.start) + '\')">キャンセルする</button>'
+        (b.changeable && !paused ? '<br><button class="m" onclick="startChange(' + me.bookings.indexOf(b) + ')">日時を変更する</button>' : '') +
+        (b.cancellable ? (b.changeable && !paused ? '' : '<br>') + '<button class="c" onclick="cancelBooking(\'' + esc(b.id) + '\',\'' + fmtDate(b.date) + ' ' + fmtTime(b.start) + '\')">キャンセルする</button>'
                        : '<div class="note">当日のため、変更・キャンセルはお電話でお願いします。</div>') +
         '</div>').join('') : '<div class="note">現在ご予約はありません。</div>';
       show('home');
