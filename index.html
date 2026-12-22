@@ -230,7 +230,7 @@
     try {
       const r = await api('slots', changing ? { date: date, reservationId: changing.id } : { date: date, staff: isNew ? $('staff').value : '' });
       if (!r.ok) { $('timesNote').textContent = errText(r.error); return; }
-      if (!r.times.length) { $('timesNote').textContent = 'この日は空きがありません。別の日をお選びください。'; return; }
+      if (!r.times.length) { $('timesNote').textContent = 'ご予約で全て埋まっております。'; return; }
       $('timesNote').textContent = 'ご希望の開始時間を選んでください。';
       $('times').innerHTML = r.times.map(t => '<button class="time" onclick="pick(this,\'' + t + '\')">' + fmtTime(t) + '</button>').join('');
     } catch (e) {
