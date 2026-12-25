@@ -98,15 +98,21 @@
   <section id="register" class="hide">
     <h2>LINE登録（通院中の方）</h2>
     <p class="note">ご予約の前日に、LINEでご予約日時と担当者をお知らせします。</p>
-    <label for="patientId">患者番号</label>
-    <input type="text" id="patientId" autocomplete="off" placeholder="例：12345">
-    <label for="verifyCode">受付でお伝えした確認コード（6桁）</label>
-    <input type="text" id="verifyCode" inputmode="numeric" maxlength="6" autocomplete="one-time-code" placeholder="例：123456">
-    <label class="consent">
-      <input type="checkbox" id="consent">
-      <span>ご予約のお知らせをLINEで受け取ることに同意します。</span>
-    </label>
-    <button class="btn" id="registerButton" onclick="register()">LINE登録する</button>
+    <div id="regForm">
+      <label for="patientId">患者番号（カルテ番号）</label>
+      <input type="text" id="patientId" inputmode="numeric" autocomplete="off" placeholder="例：12345">
+      <label class="consent">
+        <input type="checkbox" id="consent">
+        <span>ご予約のお知らせをLINEで受け取ることに同意します。</span>
+      </label>
+      <button class="btn" id="registerButton" onclick="register()">LINE登録を申し込む</button>
+    </div>
+    <div id="regWait" class="hide">
+      <p class="note">受付に「<b>LINE登録を申し込みました</b>」とお伝えください。<br>スタッフが確認すると、登録が完了します。</p>
+      <p style="text-align:center;font-size:15px;margin:10px 0 0">受付番号</p>
+      <p id="regTicket" style="text-align:center;font-size:44px;font-weight:800;margin:0"></p>
+      <p class="note" style="text-align:center">この画面を開いたまま、お待ちください。</p>
+    </div>
     <div id="regMsg" class="msg"></div>
     <a class="link" href="#" onclick="backHome();return false;">戻る</a>
   </section>
@@ -316,28 +322,57 @@
     refresh();
   }
 
+  let regTimer = null;
   async function register() {
     const patientId = half($('patientId').value.trim());
-    const code = half($('verifyCode').value.trim());
     const consent = $('consent').checked;
     const m = $('regMsg');
     if (!patientId) { m.className = 'msg ng'; m.textContent = '患者番号を入力してください。'; return; }
-    if (!/^\d{6}$/.test(code)) { m.className = 'msg ng'; m.textContent = '確認コード（6桁の数字）を入力してください。'; return; }
     if (!consent) { m.className = 'msg ng'; m.textContent = '同意のチェックを入れてください。'; return; }
     $('registerButton').disabled = true;
-    m.className = 'msg'; m.textContent = '登録しています...';
+    m.className = 'msg'; m.textContent = '申し込んでいます...';
     try {
-      const r = await api('registerLine', { patientId: patientId, code: code, consent: true });
-      if (r.ok === true) {
-        m.className = 'msg ok'; m.textContent = 'LINE登録が完了しました。\nご予約の前日にLINEでお知らせします。';
-        setTimeout(refresh, 2500);
-        return;
-      }
-      m.className = 'msg ng'; m.textContent = '登録できませんでした。\n入力内容をご確認いただくか、受付にお声がけください。';
+      const r = await api('requestLine', { patientId: patientId, consent: true });
+      $('registerButton').disabled = false;
+      if (r.ok && r.done) { regDone(); return; }
+      if (r.ok && r.pending) { regWaiting(r.ticket); return; }
+      m.className = 'msg ng';
+      m.textContent = {
+        notfound: 'この患者番号が見つかりませんでした。\n番号をご確認いただくか、受付にお声がけください。',
+        taken: 'この患者番号は、すでに別のLINEで登録されています。\n受付にお声がけください。',
+        other: 'このLINEは、すでに別の患者番号で登録されています。\n受付にお声がけください。',
+        busy: '混み合っています。少し時間をおいてお試しください。'
+      }[r.error] || '申し込みできませんでした。\n受付にお声がけください。';
     } catch (e) {
+      $('registerButton').disabled = false;
       m.className = 'msg ng'; m.textContent = '通信に失敗しました。電波の良い場所でもう一度お試しください。';
     }
-    $('registerButton').disabled = false;
+  }
+  function regWaiting(ticket) {
+    $('regForm').classList.add('hide');
+    $('regWait').classList.remove('hide');
+    $('regTicket').textContent = ticket;
+    $('regMsg').className = 'msg'; $('regMsg').textContent = '';
+    if (regTimer) clearInterval(regTimer);
+    let n = 0;
+    regTimer = setInterval(async () => {
+      if (++n > 450) { clearInterval(regTimer); return; }
+      try {
+        const s = await api('lineReqStatus', {});
+        if (s.ok && s.done) { clearInterval(regTimer); regDone(); }
+        else if (s.ok && (s.rejected || s.expired || s.none)) {
+          clearInterval(regTimer);
+          $('regWait').classList.add('hide'); $('regForm').classList.remove('hide');
+          $('regMsg').className = 'msg ng';
+          $('regMsg').textContent = s.expired ? '時間がたったため、申し込みが無効になりました。もう一度申し込んでください。' : '登録できませんでした。受付にお声がけください。';
+        }
+      } catch (e) {}
+    }, 4000);
+  }
+  function regDone() {
+    $('regWait').classList.add('hide'); $('regForm').classList.add('hide');
+    $('regMsg').className = 'msg ok'; $('regMsg').textContent = 'LINE登録が完了しました。\nご予約の前日にLINEでお知らせします。';
+    setTimeout(refresh, 2500);
   }
 
   init();
