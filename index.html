@@ -5,6 +5,10 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex">
   <title>ふくのもり整骨院 会津若松店</title>
+  <link rel="preconnect" href="https://script.google.com">
+  <link rel="preconnect" href="https://script.googleusercontent.com">
+  <link rel="preconnect" href="https://api.line.me">
+  <link rel="preconnect" href="https://access.line.me">
   <script charset="utf-8" src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
   <style>
     * { box-sizing: border-box; }
@@ -33,6 +37,10 @@
     .ok { color: #17664c; font-weight: bold; }
     .ng { color: #b3261e; }
     .hide { display: none; }
+    /* 押した瞬間に反応が見えるように（見た目は変えず、押している間だけ少し沈む） */
+    button, .link { touch-action: manipulation; -webkit-tap-highlight-color: rgba(23,102,76,.15); }
+    button:not(:disabled):active { transform: scale(.97); opacity: .85; }
+    button:disabled { opacity: .6; }
     .link { display: block; text-align: center; margin-top: 16px; color: #17664c; font-size: 15px; }
   </style>
 </head>
@@ -123,7 +131,10 @@
   const API_URL = 'https://script.google.com/macros/s/AKfycbxyQZCNc24340CUtW3ZQplVLvyAZ9_zs50AL1ii0TqQEUrYaDC2cMPxhPB5v5asSKs/exec';
   const LIFF_ID = '2013244586-RfmMcSGb';
 
-  let me = null, isNew = false, selected = null, changing = null;
+  let me = null, isNew = false, selected = null, changing = null, busy = false;
+  // 空き時間の先読み（この画面を開いている間だけ・端末には保存しません）
+  let daysCache = {};
+  const FRESH_MS = 60000;
   const $ = id => document.getElementById(id);
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const half = s => String(s).replace(/[Ａ-Ｚａ-ｚ０-９]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xFEE0));
@@ -176,16 +187,29 @@
     }
   }
 
-  async function refresh() {
-    show('loading');
-    $('loading').textContent = '読み込んでいます...';
+  // mode：なし＝「読み込んでいます」を出して読む
+  //       'bg'＝今の画面のまま裏で読み直す（ホーム画面を見ているときだけ描き直す）
+  //       'go'＝今の画面のまま読み、終わったらホーム画面へ
+  async function refresh(mode) {
+    const silent = !!mode;
+    if (!silent || !me) { show('loading'); $('loading').textContent = '読み込んでいます...'; }
+    let r;
     try {
-      me = await api('me');
+      r = await api('me');
     } catch (e) {
-      $('loading').textContent = '通信に失敗しました。電波の良い場所で開き直してください。';
+      if (!silent || !me) $('loading').textContent = '通信に失敗しました。電波の良い場所で開き直してください。';
       return;
     }
-    if (!me.ok) { $('loading').textContent = errText(me.error); return; }
+    if (!r.ok) { if (!silent || !me) { show('loading'); $('loading').textContent = errText(r.error); } return; }
+    me = r;
+    daysCache = {};
+    if (me.days) daysCache.me = { at: Date.now(), days: me.days };
+    const onHome = ['home', 'welcome', 'loading'].some(id => !$(id).classList.contains('hide'));
+    renderHome(mode === 'bg' && !onHome);
+  }
+
+  // stay=true：中身だけ新しくして、画面は切り替えない
+  function renderHome(stay) {
     const paused = !!me.paused;
     ['pausedNote', 'pausedNote2'].forEach(id => $(id).classList.toggle('hide', !paused));
     ['newBookBtn', 'firstBookBtn'].forEach(id => $(id).classList.toggle('hide', paused));
@@ -194,16 +218,55 @@
       $('myList').innerHTML = me.bookings.length ? me.bookings.map(b =>
         '<div class="card">' + fmtDate(b.date) + '　' + fmtTime(b.start) + '〜<br>担当：' + esc(b.staff) +
         (b.changeable && !paused ? '<br><button class="m" onclick="startChange(' + me.bookings.indexOf(b) + ')">日時を変更する</button>' : '') +
-        (b.cancellable ? (b.changeable && !paused ? '' : '<br>') + '<button class="c" onclick="cancelBooking(\'' + esc(b.id) + '\',\'' + fmtDate(b.date) + ' ' + fmtTime(b.start) + '\')">キャンセルする</button>'
+        (b.cancellable ? (b.changeable && !paused ? '' : '<br>') + '<button class="c" onclick="cancelBooking(this,\'' + esc(b.id) + '\',\'' + fmtDate(b.date) + ' ' + fmtTime(b.start) + '\')">キャンセルする</button>'
                        : '<div class="note">当日のため、変更・キャンセルはお電話でお願いします。</div>') +
         '</div>').join('') : '<div class="note">現在ご予約はありません。</div>';
-      show('home');
+      if (!stay) show('home');
     } else {
-      show('welcome');
+      if (!stay) show('welcome');
     }
   }
 
-  function backHome() { refresh(); }
+  // 戻る：すぐに前の画面を出して、裏で最新に読み直す
+  function backHome() {
+    if (regTimer) { clearInterval(regTimer); regTimer = null; }
+    if (me && me.ok) { renderHome(); refresh('bg'); } else refresh();
+  }
+
+  // ---------- 空き時間の先読み ----------
+  function daysKey() {
+    if (changing) return 'chg|' + changing.id;
+    if (isNew) return 'new|' + $('staff').value;
+    return 'me';
+  }
+  function daysParams(key, from) {
+    const p = { from: from || me.today, n: 31 };
+    if (key.indexOf('chg|') === 0) p.reservationId = key.slice(4);
+    else if (key.indexOf('new|') === 0) p.staff = key.slice(4);
+    return p;
+  }
+  const daysLoading = {};
+  async function fetchDays(key, from) {
+    const lk = key + '|' + (from || '');
+    if (daysLoading[lk]) return daysLoading[lk];
+    daysLoading[lk] = (async () => {
+      try {
+        const r = await api('days', daysParams(key, from));
+        if (!r.ok) return r;
+        const old = daysCache[key];
+        const merged = Object.assign({}, old && from ? old.days : {}, r.days);
+        daysCache[key] = { at: Date.now(), days: merged };
+        return r;
+      } finally { delete daysLoading[lk]; }
+    })();
+    return daysLoading[lk];
+  }
+  // 画面に出している日の空き時間を描く
+  function paintTimes(entry) {
+    if (!entry.times.length) { $('timesNote').textContent = entry.off ? '休診日です。' : 'ご予約で全て埋まっております。'; $('times').innerHTML = ''; return; }
+    $('timesNote').textContent = 'ご希望の開始時間を選んでください。';
+    $('times').innerHTML = entry.times.map(t => '<button class="time' + (t === selected ? ' sel' : '') + '" onclick="pick(this,\'' + t + '\')">' + fmtTime(t) + '</button>').join('');
+  }
 
   function startChange(i) {
     const b = me.bookings[i];
@@ -231,20 +294,37 @@
     }
     updateBtn();
     show('book');
+    // 先読みが古ければ、裏で読み直しておく
+    const c = daysCache.me;
+    if (!asNew && (!c || Date.now() - c.at > FRESH_MS)) fetchDays('me').catch(() => {});
   }
 
+  // 日付・担当を選んだとき：先読みがあればすぐ表示、なければ読み込む
   async function loadTimes() {
     selected = null; updateBtn();
     const date = $('date').value;
-    if (!date || (isNew && !$('staff').value)) { $('times').innerHTML = ''; return; }
+    if (!date || (isNew && !$('staff').value)) { $('times').innerHTML = ''; $('timesNote').textContent = ''; return; }
+    const key = daysKey();
+    const c = daysCache[key];
+    if (c && c.days[date]) {
+      paintTimes(c.days[date]);
+      // 1分以上前に読んだものは、裏で最新を確かめて、変わっていたら描き直す
+      if (Date.now() - c.at > FRESH_MS) {
+        fetchDays(key, date).then(r => {
+          const n = daysCache[key];
+          if (r && r.ok && n && n.days[date] && $('date').value === date && daysKey() === key && !selected) paintTimes(n.days[date]);
+        }).catch(() => {});
+      }
+      return;
+    }
     $('timesNote').textContent = '空いている時間を探しています...';
     $('times').innerHTML = '';
     try {
-      const r = await api('slots', changing ? { date: date, reservationId: changing.id } : { date: date, staff: isNew ? $('staff').value : '' });
+      const r = await fetchDays(key, date);
+      if ($('date').value !== date || daysKey() !== key) return;   // 待っている間に別の日を選んだ
       if (!r.ok) { $('timesNote').textContent = errText(r.error); return; }
-      if (!r.times.length) { $('timesNote').textContent = r.off ? '休診日です。' : 'ご予約で全て埋まっております。'; return; }
-      $('timesNote').textContent = 'ご希望の開始時間を選んでください。';
-      $('times').innerHTML = r.times.map(t => '<button class="time" onclick="pick(this,\'' + t + '\')">' + fmtTime(t) + '</button>').join('');
+      const n = daysCache[key];
+      paintTimes(n && n.days[date] ? n.days[date] : { off: false, times: [] });
     } catch (e) {
       $('timesNote').textContent = '通信に失敗しました。もう一度お試しください。';
     }
@@ -270,7 +350,9 @@
       if (!data.consent) { $('bookMsg').className = 'msg ng'; $('bookMsg').textContent = ERR.consent; return; }
     }
     const label = fmtDate(date) + ' ' + fmtTime(selected) + '〜\n担当：' + (isNew ? data.staff : me.staffName);
+    if (busy) return;
     if (!confirm('この内容で予約しますか？\n\n' + label)) return;
+    busy = true;
     $('bookBtn').disabled = true;
     $('bookMsg').className = 'msg'; $('bookMsg').textContent = '予約しています...';
     try {
@@ -278,21 +360,25 @@
       if (r.ok) {
         $('bookMsg').className = 'msg ok';
         $('bookMsg').textContent = 'ご予約を承りました。\n' + label + '\n\n前日にLINEでお知らせします。';
-        $('times').innerHTML = ''; selected = null;
-        setTimeout(refresh, 2500);
+        $('times').innerHTML = ''; $('timesNote').textContent = ''; selected = null;
+        daysCache = {};
+        setTimeout(() => refresh('go'), 2500);
       } else {
         $('bookMsg').className = 'msg ng'; $('bookMsg').textContent = errText(r.error);
-        if (r.error === 'taken') loadTimes(); else updateBtn();
+        if (r.error === 'taken') { delete daysCache[daysKey()]; loadTimes(); } else updateBtn();
       }
     } catch (e) {
       $('bookMsg').className = 'msg ng'; $('bookMsg').textContent = '通信に失敗しました。予約が入ったか確認するため、画面を開き直してください。';
     }
+    busy = false;
   }
 
   async function changeBooking() {
     const date = $('date').value;
     const label = fmtDate(date) + ' ' + fmtTime(selected) + '〜\n担当：' + changing.staff;
+    if (busy) return;
     if (!confirm('ご予約を次の日時に変更しますか？\n\n' + label)) return;
+    busy = true;
     $('bookBtn').disabled = true;
     $('bookMsg').className = 'msg'; $('bookMsg').textContent = '変更しています...';
     try {
@@ -300,26 +386,37 @@
       if (r.ok) {
         $('bookMsg').className = 'msg ok';
         $('bookMsg').textContent = 'ご予約を変更しました。\n' + label + '\n\n前日にLINEでお知らせします。';
-        $('times').innerHTML = ''; selected = null; changing = null;
-        setTimeout(refresh, 2500);
+        $('times').innerHTML = ''; $('timesNote').textContent = ''; selected = null; changing = null;
+        daysCache = {};
+        setTimeout(() => refresh('go'), 2500);
       } else {
         $('bookMsg').className = 'msg ng'; $('bookMsg').textContent = errText(r.error);
-        if (r.error === 'taken') loadTimes(); else updateBtn();
+        if (r.error === 'taken') { delete daysCache[daysKey()]; loadTimes(); } else updateBtn();
       }
     } catch (e) {
       $('bookMsg').className = 'msg ng'; $('bookMsg').textContent = '通信に失敗しました。変更されたか確認するため、画面を開き直してください。';
     }
+    busy = false;
   }
 
-  async function cancelBooking(id, label) {
+  async function cancelBooking(el, id, label) {
+    if (busy) return;
     if (!confirm(label + ' のご予約をキャンセルしますか？')) return;
+    busy = true;
+    // 押した瞬間に、ボタンを「キャンセルしています...」にして、ほかのボタンも押せなくする
+    const btns = document.querySelectorAll('#myList button, #newBookBtn');
+    btns.forEach(b => { b.disabled = true; });
+    if (el && el.tagName === 'BUTTON') el.textContent = 'キャンセルしています...';
+    let r = null;
     try {
-      const r = await api('cancel', { reservationId: id });
+      r = await api('cancel', { reservationId: id });
       alert(r.ok ? 'キャンセルしました。' : errText(r.error));
     } catch (e) {
       alert('通信に失敗しました。画面を開き直して確認してください。');
     }
-    refresh();
+    busy = false;
+    daysCache = {};
+    await refresh('go');
   }
 
   let regTimer = null;
