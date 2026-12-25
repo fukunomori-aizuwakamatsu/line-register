@@ -37,6 +37,10 @@
     .ok { color: #17664c; font-weight: bold; }
     .ng { color: #b3261e; }
     .hide { display: none; }
+    .fam { margin-top: 16px; padding-top: 12px; border-top: 1px solid #dde7e2; }
+    .fam:first-child { border-top: none; padding-top: 0; margin-top: 4px; }
+    .fam-name { font-size: 17px; font-weight: bold; color: #17664c; }
+    .fam .btn { margin-top: 10px; padding: 12px; font-size: 16px; }
     /* 押した瞬間に反応が見えるように（見た目は変えず、押している間だけ少し沈む） */
     button, .link { touch-action: manipulation; -webkit-tap-highlight-color: rgba(23,102,76,.15); }
     button:not(:disabled):active { transform: scale(.97); opacity: .85; }
@@ -56,11 +60,12 @@
   <!-- 通院中（LINE登録済み）の方 -->
   <section id="home" class="hide">
     <h2 id="hello"></h2>
-    <div><b>ご予約</b></div>
+    <div id="myLabel"><b>ご予約</b></div>
     <div id="myList"></div>
     <div id="pausedNote" class="msg ng hide">ただいまLINEでのご予約・日時変更を休止しております。ご予約はお電話でお願いいたします。</div>
     <button class="btn" id="newBookBtn" onclick="startBooking(false)">新しく予約する</button>
     <p class="note">日時の変更・キャンセルは前日までにこの画面からお願いします。当日の変更・キャンセルはお電話でご連絡ください。</p>
+    <a class="link" href="#" onclick="startAddFamily();return false;">ご家族を追加する（同じLINEでお知らせを受け取る）</a>
   </section>
 
   <!-- 未登録の方 -->
@@ -132,6 +137,7 @@
   const LIFF_ID = '2013244586-RfmMcSGb';
 
   let me = null, isNew = false, selected = null, changing = null, busy = false;
+  let member = null;   // 家族登録：いま予約する方（me.members の1人）
   // 空き時間の先読み（この画面を開いている間だけ・端末には保存しません）
   let daysCache = {};
   const FRESH_MS = 60000;
@@ -151,7 +157,8 @@
     busy: '混み合っています。少し待ってからもう一度お試しください。',
     same: '変更前と同じ日時です。別の日時をお選びください。',
     notfound: 'ご予約が見つかりませんでした。画面を開き直してください。',
-    paused: 'ただいまLINEでのご予約・日時変更を休止しております。お電話でご連絡ください。'
+    paused: 'ただいまLINEでのご予約・日時変更を休止しております。お電話でご連絡ください。',
+    member: '画面を開き直してから、もう一度お試しください。'
   };
   const errText = e => ERR[e] || 'うまくいきませんでした。時間をおいてもう一度お試しください。';
 
@@ -203,7 +210,8 @@
     if (!r.ok) { if (!silent || !me) { show('loading'); $('loading').textContent = errText(r.error); } return; }
     me = r;
     daysCache = {};
-    if (me.days) daysCache.me = { at: Date.now(), days: me.days };
+    if (!me.members) me.members = me.registered ? [{ pid: '', name: me.name, staffName: me.staffName, bookings: me.bookings || [], days: me.days }] : [];
+    me.members.forEach(m => { if (m.days) daysCache['me|' + m.pid] = { at: Date.now(), days: m.days }; });
     const onHome = ['home', 'welcome', 'loading'].some(id => !$(id).classList.contains('hide'));
     renderHome(mode === 'bg' && !onHome);
   }
@@ -214,13 +222,27 @@
     ['pausedNote', 'pausedNote2'].forEach(id => $(id).classList.toggle('hide', !paused));
     ['newBookBtn', 'firstBookBtn'].forEach(id => $(id).classList.toggle('hide', paused));
     if (me.registered) {
-      $('hello').textContent = String(me.name).replace(/\s*(様|さま)$/, '') + ' 様';
-      $('myList').innerHTML = me.bookings.length ? me.bookings.map(b =>
+      const nm = n => esc(String(n).replace(/\s*(様|さま)$/, ''));
+      const cards = (m, mi) => m.bookings.length ? m.bookings.map((b, bi) =>
         '<div class="card">' + fmtDate(b.date) + '　' + fmtTime(b.start) + '〜<br>担当：' + esc(b.staff) +
-        (b.changeable && !paused ? '<br><button class="m" onclick="startChange(' + me.bookings.indexOf(b) + ')">日時を変更する</button>' : '') +
+        (b.changeable && !paused ? '<br><button class="m" onclick="startChange(' + mi + ',' + bi + ')">日時を変更する</button>' : '') +
         (b.cancellable ? (b.changeable && !paused ? '' : '<br>') + '<button class="c" onclick="cancelBooking(this,\'' + esc(b.id) + '\',\'' + fmtDate(b.date) + ' ' + fmtTime(b.start) + '\')">キャンセルする</button>'
                        : '<div class="note">当日のため、変更・キャンセルはお電話でお願いします。</div>') +
         '</div>').join('') : '<div class="note">現在ご予約はありません。</div>';
+      if (me.members.length <= 1) {
+        // 1人のとき：今までどおり
+        $('hello').textContent = nm(me.members[0].name) + ' 様';
+        $('myLabel').classList.remove('hide');
+        $('myList').innerHTML = cards(me.members[0], 0);
+      } else {
+        // 家族登録：1人ずつ、予約と「予約する」ボタン
+        $('hello').textContent = 'ご家族のご予約';
+        $('myLabel').classList.add('hide');
+        $('newBookBtn').classList.add('hide');
+        $('myList').innerHTML = me.members.map((m, mi) =>
+          '<div class="fam"><div class="fam-name">' + nm(m.name) + ' 様</div>' + cards(m, mi) +
+          (paused ? '' : '<button class="btn sub" onclick="startBooking(false,' + mi + ')">' + nm(m.name) + ' 様のご予約をとる</button>') + '</div>').join('');
+      }
       if (!stay) show('home');
     } else {
       if (!stay) show('welcome');
@@ -237,12 +259,13 @@
   function daysKey() {
     if (changing) return 'chg|' + changing.id;
     if (isNew) return 'new|' + $('staff').value;
-    return 'me';
+    return 'me|' + (member ? member.pid : '');
   }
   function daysParams(key, from) {
     const p = { from: from || me.today, n: 31 };
     if (key.indexOf('chg|') === 0) p.reservationId = key.slice(4);
     else if (key.indexOf('new|') === 0) p.staff = key.slice(4);
+    else if (key.indexOf('me|') === 0 && key.slice(3)) p.pid = key.slice(3);
     return p;
   }
   const daysLoading = {};
@@ -268,9 +291,9 @@
     $('times').innerHTML = entry.times.map(t => '<button class="time' + (t === selected ? ' sel' : '') + '" onclick="pick(this,\'' + t + '\')">' + fmtTime(t) + '</button>').join('');
   }
 
-  function startChange(i) {
-    const b = me.bookings[i];
-    startBooking(false);
+  function startChange(mi, bi) {
+    const b = me.members[mi].bookings[bi];
+    startBooking(false, mi);
     changing = b;
     $('bookTitle').textContent = 'ご予約の日時変更';
     $('staffFixed').textContent = '変更前：' + fmtDate(b.date) + ' ' + fmtTime(b.start) + '〜　担当：' + b.staff;
@@ -279,24 +302,25 @@
     loadTimes();
   }
 
-  function startBooking(asNew) {
+  function startBooking(asNew, mi) {
     isNew = asNew; selected = null; changing = null;
+    member = asNew ? null : (me.members[mi || 0] || null);
     $('bookBtn').textContent = 'この時間で予約する';
     $('bookMsg').textContent = '';
     $('times').innerHTML = ''; $('timesNote').textContent = '';
     $('date').min = me.today; $('date').max = me.maxDate; $('date').value = '';
     $('staffArea').classList.toggle('hide', !asNew);
     $('newInfo').classList.toggle('hide', !asNew);
-    $('bookTitle').textContent = asNew ? '初めての方のご予約' : 'ご予約';
-    $('staffFixed').textContent = asNew ? '' : '担当：' + me.staffName;
+    $('bookTitle').textContent = asNew ? '初めての方のご予約' : (me.members.length > 1 && member ? String(member.name).replace(/\s*(様|さま)$/, '') + ' 様のご予約' : 'ご予約');
+    $('staffFixed').textContent = asNew ? '' : '担当：' + (member ? member.staffName : me.staffName);
     if (asNew) {
       $('staff').innerHTML = '<option value="">選んでください</option>' + me.staff.map(s => '<option>' + esc(s) + '</option>').join('');
     }
     updateBtn();
     show('book');
     // 先読みが古ければ、裏で読み直しておく
-    const c = daysCache.me;
-    if (!asNew && (!c || Date.now() - c.at > FRESH_MS)) fetchDays('me').catch(() => {});
+    const k = daysKey(), c = daysCache[k];
+    if (!asNew && (!c || Date.now() - c.at > FRESH_MS)) fetchDays(k).catch(() => {});
   }
 
   // 日付・担当を選んだとき：先読みがあればすぐ表示、なければ読み込む
@@ -340,6 +364,7 @@
     if (changing) return changeBooking();
     const date = $('date').value;
     const data = { date: date, start: selected };
+    if (!isNew && member && member.pid) data.pid = member.pid;   // 家族登録：誰の予約か
     if (isNew) {
       data.staff = $('staff').value;
       data.name = $('name').value.trim();
@@ -349,7 +374,8 @@
       if (!/^0\d{9,10}$/.test(data.phone)) { $('bookMsg').className = 'msg ng'; $('bookMsg').textContent = ERR.phone; return; }
       if (!data.consent) { $('bookMsg').className = 'msg ng'; $('bookMsg').textContent = ERR.consent; return; }
     }
-    const label = fmtDate(date) + ' ' + fmtTime(selected) + '〜\n担当：' + (isNew ? data.staff : me.staffName);
+    const who = !isNew && me.members.length > 1 && member ? String(member.name).replace(/\s*(様|さま)$/, '') + ' 様\n' : '';
+    const label = who + fmtDate(date) + ' ' + fmtTime(selected) + '〜\n担当：' + (isNew ? data.staff : (member ? member.staffName : me.staffName));
     if (busy) return;
     if (!confirm('この内容で予約しますか？\n\n' + label)) return;
     busy = true;
@@ -417,6 +443,15 @@
     busy = false;
     daysCache = {};
     await refresh('go');
+  }
+
+  // 家族を追加：LINE登録の申し込み画面を、まっさらにして開く
+  function startAddFamily() {
+    if (regTimer) { clearInterval(regTimer); regTimer = null; }
+    $('patientId').value = ''; $('consent').checked = false;
+    $('regForm').classList.remove('hide'); $('regWait').classList.add('hide');
+    $('regMsg').className = 'msg'; $('regMsg').textContent = '';
+    show('register');
   }
 
   let regTimer = null;
